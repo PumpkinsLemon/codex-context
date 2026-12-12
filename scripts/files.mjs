@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
-const topFiles = ['plugin.json', 'mcp.json', '.mcp.json', '.codex-plugin/plugin.json', 'package.json', 'cli.mjs', 'README.md', 'LICENSE'];
+const topFiles = ['plugin.json', 'mcp.json', '.mcp.json', '.codex-plugin/plugin.json', 'package.json', 'cli.mjs', 'README.md', 'README.zh-CN.md', 'LICENSE'];
 const directories = ['assets', 'server', 'web', 'skills', 'scripts', 'tests'];
 export async function packageFiles() {
   const files = [...topFiles];
