@@ -11,15 +11,19 @@ Viewing logs does not require reinstalling the plugin.
 
 ## Open the interface
 
-- Call `context_dashboard` for **全部会话** or `context_panel` for the current
+- Call `context_dashboard` for **All sessions** (全部会话) or `context_panel` for the current
   session. A known `session_id` takes precedence over per-request thread metadata
   and the runtime thread ID. If none is available, show the session picker.
   Never assume the most recently modified session is the current conversation.
-- Supporting hosts expose the **上下文洞察** global entry and **Context** thread
-  entry. In **会话概览**, select a request to see its usage and calls in the same
-  turn. Select a tool, skill or failed call count to filter **工具调用**.
-  **消息记录** contains searchable text. **会话资料** shows context, file and
-  agent activity, text composition and token details.
+- Supporting hosts expose **Context dashboard** (上下文洞察) globally and
+  **Context** in the thread. The globe in the panel toolbar switches between
+  **System** (跟随系统), **English** and **简体中文**. Use the labels that match
+  the user's interface when explaining how to navigate.
+- In **Session overview** (会话概览), select a request to inspect its usage
+  and calls in the same turn. Select a tool, skill or failure count to filter
+  **Tool calls** (工具调用). Search **Messages** (消息记录) for saved text.
+  **Session details** (会话资料) shows context, file and agent activity, text
+  composition and token details.
 
 ## Answer from the logs
 
@@ -38,13 +42,13 @@ Viewing logs does not require reinstalling the plugin.
 
 ## Interpret counts
 
-- `session.callCount` includes all records. For **工具调用**, exclude calls with
+- `session.callCount` includes all records. For **Tool calls** (工具调用), exclude calls with
   `category === 'orchestration'` (including `exec` and `wait`) and calls named
   `untrusted_input`. Include failed executions. Never reconstruct extra calls
   from code. Status `returned` means an output without an explicit outcome.
   `record_interval` measures the gap between records. `recordedAt` alone gives
   no start time, finish time or duration.
-- Count distinct names in tool calls' `skills` for **技能种类**. For **技能读取**,
+- Count distinct names in tool calls' `skills` for **Skills** (技能种类). For **Skill reads** (技能读取),
   count each name once per call. These calls already count toward tool activity.
   Only direct or explicitly logged SKILL.md reads with status `success` or
   `returned` qualify. Indirect reads may be missing. A read does not establish
