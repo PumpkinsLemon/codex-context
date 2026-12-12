@@ -27,9 +27,15 @@ In the Codex desktop app, open a local chat and send this message.
 
 The **Context** panel opens beside the conversation. If you see a session list, choose your chat. If Codex hasn't picked up the plugin yet, restart the app. You can also [run the dashboard in a browser](#browser-and-cli).
 
-![A demo session with two requests, 2,750 tokens, four tool calls, one failure, and one skill read](./assets/preview.png)
+![Session overview showing two requests, 2,750 tokens, four tool calls, one failure, and one skill read](./assets/preview-en.png)
 
-*The screenshot uses synthetic data. The current interface is in Simplified Chinese. The guide below uses the labels you'll see on screen.*
+*The screenshot shows a simulated session debugging a failed build.*
+
+## Choose your language
+
+Use the globe in the toolbar to switch between **English**, **简体中文**, and **System**. The panel remembers your choice when local storage is available. Messages and tool output stay in their original language.
+
+**System** is the default. It uses the host app's language when available, then falls back to your browser or system language. Chinese locales use Simplified Chinese. All other locales use English.
 
 ## Walk through a session
 
@@ -37,13 +43,13 @@ Why does the screenshot show **2,750 tokens** but only **1.5%** context usage? T
 
 | What do you want to know? | Where to look |
 | --- | --- |
-| Which request used more tokens? | Select **#2** in **Token 用量**. It used 1,500 input and 150 output tokens. Choose **查看本轮调用** to see the calls in that turn. |
-| Why did the build fail? | Click **1 次失败**. The failed call opens with exit code `1` and the message `Build failed: missing export`. |
-| How much text did the skill return? | Select **debug-build** under **技能读取**. The saved output of the `SKILL.md` read measures 5 tokens. The 1,650 tokens shown below it belong to the entire next request. |
+| Which request used more tokens? | Select **Request #2** in **Token usage**. It used 1,500 input and 150 output tokens. Choose **View calls in this turn** to inspect the tool calls. |
+| Why did the build fail? | Click **1 failure**. The failed call opens with exit code `1` and the message `Build failed: missing export`. |
+| How much text did the skill return? | Select **debug-build** under **Skill reads**. The saved output of the `SKILL.md` read measures 5 tokens. The 1,650 tokens shown below it belong to the entire next request. |
 
 **Can I see the cost of a skill?** Codex reports usage per request. The logs don't show how many tokens to attribute to a particular skill.
 
-Open **全部会话** to filter sessions by project and compare daily usage over 7 days, 30 days, or all time. Within a session, search **消息记录** for a message or tool result. Open **会话资料** to inspect context compaction, model changes, file activity, and linked agents.
+Open **All sessions** to filter sessions by project and compare daily usage over 7 days, 30 days, or all time. Within a session, search **Messages** for a message or tool result. Open **Session details** to inspect context compaction, model changes, file activity, and linked agents.
 
 You can also ask Codex directly, for example, *“Which skills did you read in this chat, and how many times?”*
 
@@ -54,10 +60,10 @@ You can also ask Codex directly, for example, *“Which skills did you read in t
 | --- | --- |
 | Usage | A turn can contain several model requests. The chart plots requests in order, with gaps for missing values. Session totals use the latest cumulative record when available. Cached input is part of input, and reasoning tokens are part of output. Cache hit rate is cached input divided by input. |
 | Date filters | The 7-day and 30-day summaries group usage by request date. Individual session rows still show the full session. The browser uses its local time zone. |
-| Tool calls | Failed executions count. **全部记录** also includes orchestration such as `exec` and `wait`, plus host records such as `untrusted_input`. This explains why the record count can exceed the tool count. A result marked **已返回** has no explicit success or failure status. |
+| Tool calls | Failed executions count. **All records** also includes orchestration such as `exec` and `wait`, plus host records such as `untrusted_input`. This explains why the record count can exceed the tool count. A result marked **Returned** has no explicit success or failure status. |
 | Skill reads | A successful or returned read of `SKILL.md` counts once per skill name per call. The same skill can appear in several calls. A read alone cannot confirm that the workflow finished. Indirect reads may go undetected. |
 | Text size | The bundled `o200k_base` tokenizer measures saved command output locally. A mixed command can return text from several files. Count its output only once. Truncated or structured output may have only a character count or a read count. |
-| Timing and relationships | **记录间隔** measures the time between log entries. Tool and agent relationships come from explicit parent IDs. The next request in a turn is linked by time alone. |
+| Timing and relationships | **Log interval** measures the time between log entries. Tool and agent relationships come from explicit parent IDs. The next request in a turn is linked by time alone. |
 
 </details>
 
