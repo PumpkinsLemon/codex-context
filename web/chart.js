@@ -1,27 +1,30 @@
 // The chart is indexed by request (not elapsed time). Never join missing observations.
-const metrics = { total_tokens: '总量', input_tokens: '输入', output_tokens: '输出', cached_input_tokens: '缓存输入' };
 const ratio = (n, d) => Number.isFinite(n) && d > 0 ? (n / d * 100).toFixed(1) + '%' : '';
-const shortDay = day => day?.slice(5).replace(/^0|(?<=-)0/g, '').replace('-', '/');
+const shortDay = day => dayLabel(new Date(day));
 
 function chartSection(rows, daily = false) {
+  const metrics = {
+    total_tokens: tr('Total', '总量'), input_tokens: tr('Input', '输入'),
+    output_tokens: tr('Output', '输出'), cached_input_tokens: tr('Cached', '缓存输入'),
+  };
   const keys = Object.keys(metrics).filter(key => rows.some(r => r[key] !== undefined));
   if (!keys.length) return '';
   const key = keys.includes(state.metric) ? state.metric : keys[0];
   const count = rows.length;
   const index = rows.findIndex(r => r.id && r.id === state.requestId);
-  const caption = daily ? '每日 Token 用量' : 'Token 用量';
+  const caption = daily ? tr('Daily token usage', '每日 Token 用量') : tr('Token usage', 'Token 用量');
   const selected = index < 0 ? null : rows[index];
   return `<section class="trend">
-    <div class="line-head"><h2>${caption}${daily ? '' : `<span class="sub">${fmt(count)} 次请求</span>`}</h2>
-    <div class="segmented legend" aria-label="Token 指标">${keys.map(k => `<button data-action="metric" data-key="${k}" aria-pressed="${k === key}">${metrics[k]}</button>`).join('')}</div></div>
+    <div class="line-head"><h2>${caption}${daily ? '' : `<span class="sub">${countText(count, 'request', 'requests', '次请求')}</span>`}</h2>
+    <div class="segmented legend" aria-label="${tr('Token metric', 'Token 指标')}">${keys.map(k => `<button data-action="metric" data-key="${k}" aria-pressed="${k === key}">${metrics[k]}</button>`).join('')}</div></div>
     <div class="plotbox" data-metric="${key}" data-period="${daily ? 'day' : 'request'}">
-      <div class="plot-area" role="slider" tabindex="0" aria-label="${caption}，${metrics[key]}" aria-valuemin="1" aria-valuemax="${count}" aria-valuenow="${index >= 0 ? index + 1 : count}">
+      <div class="plot-area" role="slider" tabindex="0" aria-label="${caption}${tr(', ', '，')}${metrics[key]}" aria-valuemin="1" aria-valuemax="${count}" aria-valuenow="${index >= 0 ? index + 1 : count}">
         <svg class="graph" aria-hidden="true"></svg>
         <div class="probe" hidden><i></i></div><div class="tip" hidden></div>
       </div>
     </div>
-    ${selected ? `<div class="readout"><div class="line-head"><strong>请求 #${index + 1}　${time(selected.timestamp)}</strong><button class="icon" aria-label="关闭请求详情" data-action="unpin">${icon('X')}</button></div>
-      ${tokenFields(selected)}${selected.turnId && state.detail.calls.some(c => c.turnId === selected.turnId) ? `<button class="link" data-action="trace-turn" data-id="${escape(selected.turnId)}">查看本轮调用 ${icon('ArrowRight',14)}</button>` : ''}</div>` : ''}
+    ${selected ? `<div class="readout"><div class="line-head"><strong>${tr('Request', '请求')} #${index + 1} · ${time(selected.timestamp)}</strong><button class="icon" aria-label="${tr('Close request details', '关闭请求详情')}" data-action="unpin">${icon('X')}</button></div>
+      ${tokenFields(selected)}${selected.turnId && state.detail.calls.some(c => c.turnId === selected.turnId) ? `<button class="link" data-action="trace-turn" data-id="${escape(selected.turnId)}">${tr('View calls in this turn', '查看本轮调用')} ${icon('ArrowRight',14)}</button>` : ''}</div>` : ''}
   </section>`;
 }
 function tokenFields(totals = {}) {
@@ -65,11 +68,11 @@ function mountPlot() {
   const fraction = i => 1 - rows[i][key]/max;
   const turnNumbers = new Map(daily ? [] : state.detail.turns.map((t,i)=>[t.id,i+1]));
   const label = i => {
-    if (daily) return rows[i].day;
+    if (daily) return new Date(rows[i].day).toLocaleDateString(language, { dateStyle: 'medium', timeZone: 'UTC' });
     const turn = turnNumbers.get(rows[i].turnId);
-    return (turn ? '第 ' + turn + ' 轮 · ' : '') + '请求 #' + (i+1);
+    return (turn ? turnText(turn) + ' · ' : '') + tr('Request #', '请求 #') + (i+1);
   };
-  const value = i => rows[i][key] === undefined ? '未记录' : fmt(rows[i][key]) + ' Token';
+  const value = i => rows[i][key] === undefined ? tr('No data', '未记录') : tokenText(rows[i][key]);
   area.setAttribute('aria-valuemax', n);
   const report = i => {
     area.setAttribute('aria-valuenow', i + 1);
@@ -118,7 +121,7 @@ function mountPlot() {
           const left = offsets[j];
           const line = j ? `<path class="boundary" d="M${left} 0V${h}"/>` : '';
           const mid = (offsets[j]+offsets[j+1])/2;
-          return line + `<text x="${mid}" y="-9" text-anchor="middle">第 ${turnNumbers.get(rows[i].turnId)} 轮</text>`;
+          return line + `<text x="${mid}" y="-9" text-anchor="middle">${turnText(turnNumbers.get(rows[i].turnId))}</text>`;
         }).join('');
       }
     }

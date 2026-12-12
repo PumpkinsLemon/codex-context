@@ -2,17 +2,86 @@ const root = document.querySelector('#app');
 const embedded = window.parent !== window;
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
-const fmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format;
+// The host can change its locale while a panel is open. Keep the user's
+// preference separate from the language used for this render.
+const languageKey = 'codex-context.language';
+function readLanguage() {
+  try {
+    const saved = localStorage.getItem(languageKey);
+    if (saved === 'en' || saved === 'zh-CN') return saved;
+  } catch { /* Some embedded views block storage. */ }
+  return 'auto';
+}
+let languagePreference = readLanguage();
+let language, fmt, clock, briefClock, calendar, dayLabel, categories, usageLabels, statuses;
+function tr(en, zh) { return language === 'zh-CN' ? zh : en; }
+function syncLanguage() {
+  const locale = hostContext.locale || navigator.language || navigator.languages?.[0] || 'en';
+  const system = /^zh(?:[-_]|$)/i.test(locale) ? 'zh-CN' : 'en';
+  const next = languagePreference === 'auto' ? system : languagePreference;
+  if (next === language) return false;
+  language = document.documentElement.lang = next;
+  fmt = new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format;
+  const hhmm = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  clock = new Intl.DateTimeFormat(language, { ...hhmm, second: '2-digit' }).format;
+  briefClock = new Intl.DateTimeFormat(language, hhmm).format;
+  calendar = new Intl.DateTimeFormat(language, { month: tr('short', '2-digit'), day: '2-digit', ...hhmm }).format;
+  dayLabel = new Intl.DateTimeFormat(language, { month: tr('short', 'numeric'), day: 'numeric', timeZone: 'UTC' }).format;
+  categories = {
+    instructions: tr('Instructions and tools', '指令与工具定义'), user: tr('User', '用户消息'),
+    assistant: tr('Assistant', '助手回复'), reasoning: tr('Reasoning summary', '可见摘要'),
+    tool_call: tr('Tool arguments', '工具参数'), tool_result: tr('Tool result', '工具结果'), summary: tr('Compaction summary', '压缩摘要'),
+  };
+  usageLabels = {
+    total_tokens: tr('Total tokens', '已记录 Token'), input_tokens: tr('Input tokens', '输入 Token'),
+    cached_input_tokens: tr('Cached input', '缓存输入'), cache_write_input_tokens: tr('Cache writes', '缓存写入'),
+    output_tokens: tr('Output tokens', '输出 Token'), reasoning_output_tokens: tr('Reasoning tokens', '思考 Token'),
+  };
+  statuses = {
+    success: tr('Success', '成功'), returned: tr('Returned', '已返回'), error: tr('Failed', '失败'),
+    running: tr('Running', '执行中'), cancelled: tr('Cancelled', '已取消'),
+  };
+  return true;
+}
+function languagePicker() {
+  const title = tr('Language', '语言');
+  return `<label class="language" title="${title}">${icon('Globe',17)}<span aria-hidden="true">${tr('EN', '中文')}</span>
+    <select id="language" aria-label="${title}">
+      ${option('auto',tr('System', '跟随系统'),languagePreference)}
+      ${option('en','English',languagePreference)}
+      ${option('zh-CN','简体中文',languagePreference)}
+    </select></label>`;
+}
+const countText = (n, singular, plural, unit) => fmt(n) + ' ' + tr(n === 1 ? singular : plural, unit);
+const turnText = n => tr(`Turn ${n}`, `第 ${n} 轮`);
+const tokenText = n => countText(n, 'token', 'tokens', 'Token');
 const compact = n => n >= 1e9 ? +(n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? +(n / 1e3).toFixed(1) + 'k' : fmt(n);
-const time = value => value ? new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
-const date = value => value ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-const duration = ms => ms > 0 && ms < 1 ? '不足 1 ms' : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(2)} s` : `${(ms / 60_000).toFixed(1)} min`;
-const categories = {
-  instructions: '指令与工具定义', user: '用户消息', assistant: '助手回复', reasoning: '可见摘要',
-  tool_call: '工具参数', tool_result: '工具结果', summary: '压缩摘要',
-};
-const usageLabels = { total_tokens: '已记录 Token', input_tokens: '输入 Token', cached_input_tokens: '缓存输入', cache_write_input_tokens: '缓存写入', output_tokens: '输出 Token', reasoning_output_tokens: '思考 Token' };
-const statuses = { success: '成功', returned: '已返回', error: '失败', running: '执行中', cancelled: '已取消' };
+const time = value => value ? clock(new Date(value)) : '';
+const shortTime = value => value ? briefClock(new Date(value)) : '';
+const date = value => value ? calendar(new Date(value)) : '';
+const duration = ms => ms > 0 && ms < 1 ? tr('Under 1 ms', '不足 1 ms') : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(2)} s` : `${(ms / 60_000).toFixed(1)} min`;
+
+// Translate known UI diagnostics at render time. Preserve unknown host errors.
+const errorMessages = new Map([
+  ['The host timed out. Refresh the panel to reconnect.', '宿主连接超时，请刷新面板。'],
+  ['Request failed.', '请求失败。'],
+  ['Tool call failed.', '工具调用失败。'],
+  ['The host returned no structured data.', '宿主没有返回结构化数据。'],
+  ['Could not load the session.', '读取会话失败。'],
+  ['Update Codex Desktop to access all panel features. You can still use the browser view.', '此桌面版本较早，更新客户端后可使用完整面板入口。浏览器模式仍可使用。'],
+  ['No data received yet. Refresh the panel to try again.', '尚未收到面板数据，请使用刷新按钮重试。'],
+  ['Failed to fetch', '无法连接本地服务。'],
+  ['Unauthorized.', '授权失败，请使用命令行输出的完整地址。'],
+  ['Could not read local Codex session logs.', '无法读取本机 Codex 会话日志。'],
+  ['Session was not found in local Codex logs.', '在本机 Codex 日志中找不到该会话。'],
+  ['Session was not found.', '找不到该会话。'],
+  ['Call was not found.', '找不到该调用。'],
+  ['Invalid session_id.', '会话 ID 无效。'],
+  ['Invalid timezone.', '时区无效。'],
+  ['search is too long.', '搜索内容过长。'],
+]);
+function localizeError(message) { return tr(message, errorMessages.get(message) ?? message); }
+
 const state = {
   view: 'overview', days: 7, search: '', cwd: '', archived: false,
   collapsed: false, scope: '', traceSkill: '', traceName: '', metric: 'total_tokens',
@@ -29,11 +98,19 @@ let hostContext = {};
 let hostCapabilities = {};
 let stopped = false;
 let initialResultReceived = !embedded;
+syncLanguage();
+window.addEventListener('languagechange', () => { if (syncLanguage()) render(); });
+window.addEventListener('storage', event => {
+  if (event.key !== languageKey && event.key !== null) return;
+  languagePreference = readLanguage();
+  syncLanguage();
+  render();
+});
 function send(message) { window.parent.postMessage(message, hostOrigin); }
 function hostRequest(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = `codex-context-ui-${nextRequest++}`;
-    const timeout = setTimeout(() => { pending.delete(id); reject(new Error('宿主连接超时，请刷新面板。')); }, 15_000);
+    const timeout = setTimeout(() => { pending.delete(id); reject(new Error('The host timed out. Refresh the panel to reconnect.')); }, 15_000);
     pending.set(id, { resolve, reject, timeout });
     send({ jsonrpc: '2.0', id, method, params });
   });
@@ -51,6 +128,7 @@ syncTheme();
 function applyHostContext(context) {
   hostContext = { ...hostContext, ...context };
   syncTheme();
+  if (syncLanguage()) render();
   const inset = hostContext.safeAreaInsets;
   if (inset) for (const side of ['top','right','bottom','left']) {
     if (Number.isFinite(inset[side])) document.documentElement.style.setProperty('--host-'+side,Math.max(0,inset[side])+'px');
@@ -74,7 +152,7 @@ if (embedded) window.addEventListener('message', event => {
     const item = pending.get(message.id);
     if (!item) return;
     pending.delete(message.id); clearTimeout(item.timeout);
-    if (message.error) item.reject(new Error(message.error.message ?? '请求失败'));
+    if (message.error) item.reject(new Error(message.error.message ?? 'Request failed.'));
     else {
       if (hostOrigin === '*' && event.origin && event.origin !== 'null') hostOrigin = event.origin;
       item.resolve(message.result);
@@ -95,14 +173,14 @@ if (embedded) window.addEventListener('message', event => {
 async function api(name, args = {}) {
   if (embedded) {
     const result = await hostRequest('tools/call', { name, arguments: args });
-    if (result?.isError) throw new Error(result.content?.find(c => c.type === 'text')?.text ?? '工具调用失败');
-    if (!result?.structuredContent) throw new Error('宿主没有返回结构化数据。');
+    if (result?.isError) throw new Error(result.content?.find(c => c.type === 'text')?.text ?? 'Tool call failed.');
+    if (!result?.structuredContent) throw new Error('The host returned no structured data.');
     return result.structuredContent;
   }
   const token = new URLSearchParams(location.search).get('token');
   const result = await fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token ?? ''}` }, body: JSON.stringify({ name, arguments: args }), credentials: 'omit' });
   const body = await result.json();
-  if (!result.ok) throw new Error(body.error ?? '读取会话失败');
+  if (!result.ok) throw new Error(body.error ?? 'Could not load the session.');
   return body;
 }
 
@@ -113,10 +191,14 @@ function option(value, title, current) { return `<option value="${escape(value)}
 function searchInput(id, placeholder, value) { return `<div class="search-wrap">${icon('Search',16)}<input type="search" id="${id}" aria-label="${placeholder}" placeholder="${placeholder}" value="${escape(value)}" autocomplete="off"></div>`; }
 function callBody(callId) {
   const error = state.callErrors.get(callId);
-  if (error) return `<div class="error-inline">${escape(error)}</div>`;
+  if (error) return `<div class="error-inline">${escape(localizeError(error))}</div>`;
   const call = state.callDetails.get(callId);
-  if (!call) return '<div class="skeleton">正在读取调用详情…</div>';
-  return `<div class="mono">${escape(call.id)}${call.startedAt ? ` · ${time(call.startedAt)}` : ''}${call.completedAt ? ` → ${time(call.completedAt)}` : ''}${call.exitCode !== undefined ? ` · exit ${call.exitCode}` : ''}</div>${call.arguments !== undefined ? `<div class="payload"><h3>调用参数${call.argumentsTruncated ? ' · 已截断' : ''}</h3><pre>${escape(call.arguments)}</pre></div>` : ''}${call.output !== undefined ? `<div class="payload"><h3>返回结果${call.outputTruncated ? ' · 已截断' : ''}</h3><pre>${escape(call.output)}</pre></div>` : ''}`;
+  if (!call) return `<div class="skeleton">${tr('Loading call details…', '正在读取调用详情…')}</div>`;
+  const payload = (label, content, truncated) => content === undefined ? '' :
+    `<div class="payload"><h3>${label}${truncated ? tr(' · Truncated', ' · 已截断') : ''}</h3><pre>${escape(content)}</pre></div>`;
+  return `<div class="mono">${escape(call.id)}${call.startedAt ? ` · ${time(call.startedAt)}` : ''}${call.completedAt ? ` → ${time(call.completedAt)}` : ''}${call.exitCode !== undefined ? ` · ${tr('Exit code', '退出码')} ${escape(call.exitCode)}` : ''}</div>
+    ${payload(tr('Arguments', '调用参数'), call.arguments, call.argumentsTruncated)}
+    ${payload(tr('Output', '返回结果'), call.output, call.outputTruncated)}`;
 }
 
 
@@ -288,6 +370,16 @@ root.addEventListener('click', async event => {
 
 root.addEventListener('change', async event => {
   const { id, value, checked } = event.target;
+  if (id === 'language') {
+    languagePreference = value;
+    try {
+      if (value === 'auto') localStorage.removeItem(languageKey);
+      else localStorage.setItem(languageKey, value);
+    } catch { /* Retain the choice for the lifetime of this panel. */ }
+    syncLanguage();
+    render();
+    return;
+  }
   if (event.target.type !== 'search') clearTimeout(debounce);
   if (id === 'project-filter') { state.cwd = value; await loadOverview(); }
   else if (id === 'archive-filter') { state.archived = checked; await loadOverview(); }
@@ -310,7 +402,7 @@ root.addEventListener('input', event => {
 
 function reading(polling = false) {
   if (stopped || document.hidden || (!polling && state.busy) || root.querySelector('dialog[open],details[open],.plot-area:focus,.tip:not([hidden])')) return true;
-  if (document.activeElement.matches('input,select') || window.getSelection()?.toString()) return true;
+  if (document.activeElement.matches('input,select:not(#language)') || window.getSelection()?.toString()) return true;
   if (state.view === 'overview') return state.overview?.sessions.length > state.overview?.limit;
   return state.tab === 'trace' && state.expanded.size > 0 || state.tab === 'messages' || state.tab === 'overview' && state.requestId;
 }
@@ -318,20 +410,21 @@ const poll = setInterval(() => {
   if (initialResultReceived && !reading()) void refresh(true);
 }, 15_000);
 if (embedded) {
+  render();
   try {
-    const result = await hostRequest('ui/initialize', { appInfo: { name: 'Codex Context', version: '0.2.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] }, protocolVersion: '2026-01-26' });
+    const result = await hostRequest('ui/initialize', { appInfo: { name: 'Codex Context', version: '0.3.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] }, protocolVersion: '2026-01-26' });
     hostCapabilities = result.hostCapabilities ?? {};
     if (/desktop/i.test(result.hostInfo?.name ?? '') && /^\d{2}\.\d+\.\d+$/.test(result.hostInfo?.version ?? '')) {
       const version = result.hostInfo.version.split('.').map(Number);
       const minimum = [26, 928, 20710];
       const firstDifference = version.findIndex((v, i) => v !== minimum[i]);
-      if (firstDifference !== -1 && version[firstDifference] < minimum[firstDifference]) state.compatibilityNotice = '此桌面版本较早，更新客户端后可使用完整面板入口。浏览器模式仍可使用。';
+      if (firstDifference !== -1 && version[firstDifference] < minimum[firstDifference]) state.compatibilityNotice = 'Update Codex Desktop to access all panel features. You can still use the browser view.';
     }
     applyHostContext(result.hostContext ?? {});
     send({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
     // The entrypoint's result is delivered by the host; avoid a duplicate initial scan.
     setTimeout(() => {
-      if (!initialResultReceived) { state.error = '尚未收到面板数据，请使用刷新按钮重试。'; render(); }
+      if (!initialResultReceived) { state.error = 'No data received yet. Refresh the panel to try again.'; render(); }
     }, 15_000);
   } catch (error) { state.error = error.message; render(); }
 } else {
