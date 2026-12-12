@@ -1,7 +1,9 @@
 // Optional browser QA. Use a local Playwright installation or point
 // CONTEXT_PLAYWRIGHT_MODULE to its index.mjs and CONTEXT_CHROME_BIN to Chrome.
+// Also produces both localized README previews in artifacts/preview-*.png.
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFixtureHome, ROOT_ID, EMPTY_ID, record, lines, timeAt } from './fixtures.mjs';
 import { SessionStore } from '../server/store.mjs';
@@ -11,8 +13,12 @@ import { appDocument } from '../server/view.mjs';
 
 const { chromium } = await import(process.env.CONTEXT_PLAYWRIGHT_MODULE || 'playwright');
 const fixture = await createFixtureHome();
-const desktop = { width: 1440, height: 1000 };
+// Fit both previews in one viewport so the fixed sidebar reaches the bottom.
+const desktop = { width: 1440, height: 1140 };
+const timezoneId = 'Asia/Shanghai';
 const mobile = { width: 375, height: 812 };
+const narrow = { width: 320, height: 680 };
+const tablet = { width: 768, height: 1024 };
 const errors = [];
 const session = id => `[data-action="open-session"][data-id="${id}"]`;
 const call = id => `[data-action="expand-call"][data-id="${id}"]`;
@@ -22,16 +28,51 @@ const waitCount = (page, selector, count) => page.waitForFunction(
   ([selector, count]) => document.querySelectorAll(selector).length === count, [selector, count],
 );
 const ink = scope => scope.locator('body').evaluate(el => getComputedStyle(el).color);
-const screenshot = (page, name) => page.screenshot({
-  path: fileURLToPath(new URL(`../artifacts/qa-${name}.png`, import.meta.url)),
+const screenshot = (page, name, prefix = 'qa') => page.screenshot({
+  path: fileURLToPath(new URL(`../artifacts/${prefix}-${name}.png`, import.meta.url)),
   fullPage: true, animations: 'disabled',
 });
+
+async function newPage(locale) {
+  const page = await browser.newPage({ locale, timezoneId, viewport: desktop, colorScheme: 'light' });
+  page.setDefaultTimeout(8_000);
+  page.on('pageerror', error => errors.push(error.message));
+  return page;
+}
+
+async function checkLanguage(scope, lang, preference = 'auto') {
+  await scope.locator(`html[lang="${lang}"]`).waitFor({ state: 'attached' });
+  const picker = scope.getByRole('combobox', { name: lang === 'en' ? 'Language' : '语言', exact: true });
+  assert.equal(await picker.inputValue(), preference);
+  assert.deepEqual(await picker.locator('option').evaluateAll(opts => opts.map(o => o.value).sort()), ['auto', 'en', 'zh-CN']);
+}
+
+async function preview(page, lang, title) {
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  await page.locator('.skills .skill-row').waitFor();
+  await page.locator('.plot-area svg path').first().waitFor({ state: 'attached' });
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => document.fonts.ready);
+  await checkLanguage(page, lang);
+  await checkWidth(page, `${lang} desktop`);
+  assert.equal(await page.locator('.tip:visible, dialog:visible, :focus-visible').count(), 0);
+  if (lang === 'en') assert.doesNotMatch(await page.locator('main, .sidebar').allInnerTexts().then(t => t.join(' ')), /\p{Script=Han}/u);
+  await screenshot(page, lang, 'preview');
+}
 
 async function checkWidth(scope, name) {
   const [actual, width] = await scope.locator('html').evaluate(el => [
     Math.max(el.scrollWidth, el.ownerDocument.body.scrollWidth), el.clientWidth,
   ]);
   assert.ok(actual <= width + 1, `${name} overflows horizontally (${actual} > ${width})`);
+  const clipped = await scope.locator('.toolbar').evaluate(bar => {
+    const { left, right } = bar.getBoundingClientRect();
+    return [...bar.querySelectorAll('button, #language')].filter(el => {
+      const box = el.getBoundingClientRect();
+      return box.width && (box.left < left - 1 || box.right > right + 1);
+    }).map(el => el.id || el.dataset.action);
+  });
+  assert.deepEqual(clipped, [], `${name} clips toolbar controls: ${clipped}`);
 }
 
 let dashboard, browser;
@@ -52,15 +93,14 @@ try {
       content: [{ text: '<img src=x onerror="window.__injected=true">' }],
     }, 21),
   ]));
-  const store = new SessionStore({ home: fixture.home, now: () => new Date('2026-10-23T09:00:00Z') });
+  const store = new SessionStore({ home: fixture.home, timezone: timezoneId, now: () => new Date('2026-10-23T09:00:00Z') });
   dashboard = await startDashboard(store);
   browser = await chromium.launch({ headless: true, ...(process.env.CONTEXT_CHROME_BIN ? { executablePath: process.env.CONTEXT_CHROME_BIN } : {}) });
-  const page = await browser.newPage({ viewport: desktop, colorScheme: 'light' });
-  page.setDefaultTimeout(8_000);
-  page.on('pageerror', error => errors.push(error.message));
+  const page = await newPage('zh-CN');
   await mkdir(new URL('../artifacts/', import.meta.url), { recursive: true });
   await page.goto(dashboard.url);
   await waitCount(page, '.session-card', 3);
+  await checkLanguage(page, 'zh-CN');
   assert.match(await page.locator('.stats').first().innerText(), /2,?750/);
   assert.equal(await page.locator('[data-action="theme"]').count(), 0);
   const lightInk = await ink(page);
@@ -81,6 +121,7 @@ try {
   await screenshot(page, 'session-dark');
   await page.emulateMedia({ colorScheme: 'light' });
   await screenshot(page, 'session-light');
+  await preview(page, 'zh-CN', '构建诊断');
   await tab(page, 'resources');
   await page.getByText('src/main.js', { exact: false }).first().waitFor();
   await page.getByText(/Inspector|检查导出/).first().waitFor();
@@ -116,6 +157,14 @@ try {
   const readout = page.locator('.readout');
   const selected = await readout.innerText();
   assert.match(selected, /请求 #2\b/);
+  await page.locator('#language').selectOption('en');
+  await checkLanguage(page, 'en', 'en');
+  assert.equal(await page.locator('h1').innerText(), '构建诊断', 'A language change must preserve the original session title');
+  assert.match(await readout.innerText(), /Request #2\b/);
+  await readout.getByRole('button', { name: 'View calls in this turn' }).waitFor();
+  await page.locator('#language').selectOption('auto');
+  await checkLanguage(page, 'zh-CN');
+  assert.equal(await readout.innerText(), selected);
   await page.locator('[data-action="metric"][data-key="output_tokens"]').click();
   await page.locator('.plotbox[data-metric="output_tokens"]').waitFor();
   assert.equal(await readout.innerText(), selected);
@@ -131,6 +180,12 @@ try {
   assert.equal(await page.locator('#trace-status').inputValue(), 'error');
   assert.equal(await page.locator(call('call-b')).getAttribute('aria-expanded'), 'true');
   await page.locator('.trace-detail pre').filter({ hasText: 'Build failed: missing export' }).waitFor();
+  await page.locator('#language').selectOption('en');
+  await checkLanguage(page, 'en', 'en');
+  assert.equal(await page.locator('#trace-status').inputValue(), 'error');
+  assert.equal(await page.locator(call('call-b')).getAttribute('aria-expanded'), 'true');
+  await page.locator('.trace-detail pre').filter({ hasText: 'Build failed: missing export' }).waitFor();
+  await page.locator('#language').selectOption('auto');
 
   // Start with a fresh deep link so previous trace selections cannot supply
   // the drill-down result, even if the list keeps state between tabs.
@@ -146,7 +201,7 @@ try {
   await page.locator('.impact [data-action=request]').click();
   assert.match(await page.locator('.readout').innerText(), /请求 #2/);
   await tab(page,'trace');
-  for (const viewport of [mobile, { width: 320, height: 680 }, { width: 768, height: 1024 }]) {
+  for (const viewport of [mobile, narrow, tablet]) {
     await page.setViewportSize(viewport);
     await checkWidth(page, `Trace at ${viewport.width}`);
     if (viewport.width === mobile.width) await screenshot(page, 'mobile-trace');
@@ -186,11 +241,13 @@ try {
   await page.locator(session(totalOnlyId)).first().waitFor();
   assert.match(await page.locator('.stats').first().innerText(), /200/);
   assert.doesNotMatch(await page.locator('.stats, .legend').allInnerTexts().then(v => v.join(' ')), /输入|输出|缓存/);
+  await page.close();
 
   // Exercise the actual postMessage resource without the HTTP renderer.
-  const host = await browser.newPage({ viewport: desktop, colorScheme: 'light' });
-  host.setDefaultTimeout(8_000);
-  host.on('pageerror', error => errors.push(error.message));
+  const host = await newPage('en-US');
+  const updateHost = params => host.evaluate(params => document.querySelector('#view').contentWindow.postMessage({
+    jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params,
+  }, '*'), params);
   const callTool = createToolHandler(store);
   const proxied = [];
   await host.exposeFunction('callLocalTool', async (name, args, metadata) => {
@@ -198,14 +255,16 @@ try {
     return callTool(name, args, metadata);
   });
   const { html } = await appDocument();
-  await host.setContent('<iframe id="view" style="border:0;width:100%;height:950px"></iframe>');
+  // An opaque app origin denies localStorage. Manual selection should still
+  // work until the panel closes and win over further host locale changes.
+  await host.setContent('<style>body{margin:0}</style><iframe id="view" style="border:0;width:100%;height:950px"></iframe>');
   await host.evaluate(({ html, sessionId }) => {
     const frame = document.getElementById('view');
     window.addEventListener('message', async event => {
       if (event.source !== frame.contentWindow) return;
       const message = event.data;
       const reply = result => frame.contentWindow.postMessage({ jsonrpc: '2.0', id: message.id, result }, '*');
-      if (message.method === 'ui/initialize') reply({ protocolVersion: '2026-01-26', hostInfo: { name: 'Codex Desktop', version: '26.1022.11436' }, hostCapabilities: { serverTools: {} }, hostContext: { theme: 'dark' } });
+      if (message.method === 'ui/initialize') reply({ protocolVersion: '2026-01-26', hostInfo: { name: 'Codex Desktop', version: '26.1022.11436' }, hostCapabilities: { serverTools: {} }, hostContext: { theme: 'dark', locale: 'zh-CN' } });
       else if (message.method === 'ui/notifications/initialized') {
         frame.contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: {} } }, '*');
         const data = await window.callLocalTool('context_panel', {}, { 'openai/threadId': sessionId });
@@ -219,14 +278,28 @@ try {
   }, { html, sessionId: ROOT_ID });
   const view = host.frameLocator('#view');
   await view.locator('.session-meta').first().waitFor();
+  assert.equal(await view.locator('html').evaluate(() => {
+    try { return localStorage.length; } catch (error) { return error.name; }
+  }), 'SecurityError');
   await view.getByText('构建诊断', { exact: false }).first().waitFor();
+  await checkLanguage(view, 'zh-CN');
   assert.equal(await ink(view), darkInk, 'MCP host appearance should override browser preference');
   assert.equal(proxied.filter(name => name === 'context_panel').length, 1);
   assert.equal(proxied.includes('context_overview'), false, 'Thread opening must not query unrelated sessions');
   await screenshot(host, 'mcp-dark');
-  await host.evaluate(() => document.querySelector('#view').contentWindow.postMessage({
-    jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' },
-  }, '*'));
+  await updateHost({ locale: 'en-GB' });
+  await checkLanguage(view, 'en');
+  await host.setViewportSize(narrow);
+  await checkWidth(view, 'English MCP session at 320');
+  await view.locator('#language').selectOption('zh-CN');
+  await updateHost({ theme: 'light', locale: 'fr-FR' });
+  await view.locator('html[data-theme="light"]').waitFor({ state: 'attached' });
+  await checkLanguage(view, 'zh-CN', 'zh-CN');
+  await checkWidth(view, 'Chinese MCP session at 320');
+  await view.locator('#language').selectOption('auto');
+  await checkLanguage(view, 'en');
+  await updateHost({ locale: 'zh-Hans' });
+  await checkLanguage(view, 'zh-CN');
   await host.setViewportSize({ width: 420, height: 980 });
   await view.locator('.skills .skill-row').waitFor();
   const positions = await view.locator('.skills, .plotbox').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().top));
@@ -241,8 +314,48 @@ try {
   assert.ok(proxied.includes('context_session'));
   assert.ok(proxied.includes('context_trace'));
   await screenshot(host, 'mcp-light');
+  await host.setViewportSize(narrow);
+  await view.locator('.compact-home').click();
+  await view.locator('#session-search').waitFor();
+  await view.locator('[data-action="bound"]').waitFor();
+  await checkWidth(view, 'Chinese MCP overview at 320');
+  await updateHost({ locale: 'en-US' });
+  await checkLanguage(view, 'en');
+  await checkWidth(view, 'English MCP overview at 320');
+  await view.locator('[data-action="bound"]').click();
+  await view.getByRole('heading', { name: '构建诊断', exact: true }).waitFor();
+  await host.close();
+
+  // Use the same synthetic session and a localized fixture title for the
+  // English README. Real session titles and message contents are user data.
+  const title = 'Diagnose a failed build';
+  await appendFile(join(fixture.home, 'session_index.jsonl'), lines([{ id: ROOT_ID, thread_name: title }]));
+  await store.scan(true);
+  const english = await newPage('en-US');
+  await english.goto(`${dashboard.url}#session=${ROOT_ID}`);
+  await preview(english, 'en', title);
+  assert.match(await english.locator('.trend h2').innerText(), /^Token usage/);
+  assert.match(await english.locator('.side-turn').first().innerText(), /Turn 1/);
+  const language = english.locator('#language');
+  await language.selectOption('zh-CN');
+  await english.reload();
+  await checkLanguage(english, 'zh-CN', 'zh-CN');
+  assert.equal(await english.locator('h1').innerText(), title);
+  await language.selectOption('auto');
+  await english.reload();
+  await checkLanguage(english, 'en');
+  await english.locator('.skills .skill-row').waitFor();
+  for (const viewport of [tablet, mobile, narrow]) {
+    await english.setViewportSize(viewport);
+    await checkWidth(english, `English session at ${viewport.width}`);
+    if (viewport.width === mobile.width) await screenshot(english, 'mobile-en');
+  }
+  await tab(english, 'trace');
+  await english.locator(call('call-b')).click();
+  await english.locator('.trace-detail pre').filter({ hasText: 'Build failed: missing export' }).waitFor();
+  await checkWidth(english, 'English trace at 320');
   assert.deepEqual(errors, []);
-  console.log('Browser QA passed: session navigation, skill reads, trace filters, message safety, sparse data, responsive layouts, OS and MCP theme changes, MCP handshake and tool proxy.');
+  console.log('Browser QA passed: localized previews, language selection and persistence, session navigation, skill reads, trace filters, message safety, sparse data, responsive layouts, OS and MCP locale and theme changes, MCP handshake and tool proxy.');
 } finally {
   await browser?.close();
   await dashboard?.close();
