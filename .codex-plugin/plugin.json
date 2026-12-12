@@ -1,18 +1,18 @@
 {
   "name": "codex-context",
-  "version": "0.2.0",
-  "description": "本地 Codex 上下文洞察与工具调用链。",
+  "version": "0.3.0",
+  "description": "Inspect local Codex sessions. 查看本机 Codex 会话用量与工具调用。",
   "license": "MIT",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "requires_local_executor": true,
   "interface": {
     "displayName": "Codex Context",
-    "shortDescription": "会话用量、工具与技能",
-    "longDescription": "查看本机 Codex 会话的 Token 用量、工具执行和技能读取。按请求和对话轮次定位调用，展开参数与结果。",
+    "shortDescription": "Session stats · 会话统计",
+    "longDescription": "Explore token usage, tool calls and skill reads in local Codex sessions. 查看本机 Codex 会话的 Token 用量、工具调用和技能读取。",
     "category": "Developer Tools",
     "capabilities": ["Interactive"],
-    "defaultPrompt": "打开 Codex Context，查看当前会话的上下文和工具调用链。",
+    "defaultPrompt": "Open Codex Context for this chat. 打开当前会话的 Codex Context 面板。",
     "logo": "./assets/icon.svg",
     "composerIcon": "./assets/icon.svg"
   }
