@@ -1,0 +1,17 @@
+{
+  "name": "codex-context",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Codex context insights and recorded tool call traces.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node cli.mjs serve",
+    "mcp": "node server/index.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "package": "node scripts/package.mjs",
+    "marketplace": "node scripts/marketplace.mjs"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,14 @@
+dist/
+node_modules/
+.DS_Store
+coverage/
+*.log
+artifacts/
+.env
+.env.*
+*.jsonl
+*.sqlite*
+*.key
+*.pem
+.codex/
+*.zip

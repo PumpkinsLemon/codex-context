@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "codex-context": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server/index.mjs"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
