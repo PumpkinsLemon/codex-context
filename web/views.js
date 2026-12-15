@@ -110,7 +110,8 @@ function sessionView(d) {
   const parts = [escape(s.model),date(s.createdAt),s.turnCount && countText(s.turnCount, 'turn', 'turns', '轮对话'),s.archived?tr('Archived', '已归档'):''];
   return `<div class="intro">
     <h1 title="${escape(s.title)}">${inOverview ? escape(asTitle(s)) : navLabel[state.tab]()}</h1>
-    <div class="session-meta">${inOverview ? separator(parts) : `<button class="back-title truncate" data-action="tab" data-tab="overview">${escape(asTitle(s))}</button>`}</div>
+    <div class="session-meta">${inOverview ? separator(parts) : `<button class="back-title truncate" data-action="tab" data-tab="overview">${escape(asTitle(s))}</button>`}
+      ${inOverview && d.responseSpeed ? `<button class="link speed-jump" data-action="show-speed" aria-controls="response-speed">${icon('Activity',15)} ${tr('Response speed','响应速度')}</button>` : ''}</div>
     </div>${state.tab==='trace'?traceView(d):state.tab==='messages'?messagesView():state.tab==='resources'?resourcesView(d):sessionOverview(d)}`;
 }
 
@@ -197,12 +198,70 @@ function sessionOverview(d) {
     </div>${turnList(d)}
     ${!stats && !d.calls.length && !d.usage.length && !d.turns.length ? empty(tr('No usage or calls yet', '还没有用量或调用记录'),s.messageCount?tr('Open Messages to view saved content.', '已保存的内容可在「记录」中查看。'):tr('New records will appear automatically.', '有新记录后会自动更新。')):''}`;
 }
+function speedAnalysis(d, byId) {
+  const stats = d.responseSpeed;
+  if (!stats) return '';
+  const metrics = [
+    { id: 'ttft', field: 'timeToFirstTokenMs', label: tr('First token', '首个 Token'),
+      note: tr('Time to first token reported by Codex. The first visible text may arrive later.', 'Codex 记录的首个 Token 延迟。首段可见文字可能稍晚出现。') },
+    { id: 'rate', field: 'finalAnswerTokensPerSecond', label: tr('Output speed', '输出速度'),
+      note: tr('Estimated from final answer tokens and message duration. Excludes progress updates and tool calls.', '用最终回复的文本 Token 数除以该条消息的耗时估算，不计进度消息和工具调用。') },
+    { id: 'duration', field: 'durationMs', label: tr('Turn duration', '整轮耗时'),
+      note: tr('Total elapsed time reported for the turn, including tools and waits.', 'Codex 记录的整轮耗时，包含工具执行和等待时间。') },
+  ].filter(m => stats[m.field]);
+  if (!metrics.length) return '';
+  const active = metrics.find(m => m.id === state.speedMetric) || metrics[0];
+  const { count, median, p90 } = stats[active.field];
+  const rate = active.id === 'rate';
+  const display = (m, n) => {
+    if (m.id === 'rate') return (n < 0.1 ? tr('Under 0.1', '不足 0.1') : fmt(n)) + tr(' tokens/s', ' Token/秒');
+    if (n < 60000) return duration(n);
+    const minutes = Math.floor(n / 60000), seconds = Math.floor(n / 1000) % 60;
+    return tr(`${minutes}m ${seconds}s`, `${minutes} 分 ${seconds} 秒`);
+  };
+  // Keep the original turn numbers even when coverage is sparse.
+  const rows = d.turns.flatMap((turn, i) => turn.status === 'completed' && !turn.abortedAt && Number.isFinite(turn[active.field])
+    ? [{ turn, number: i + 1, value: turn[active.field] }] : []);
+  if (!rows.length) return '';
+  const max = rows.reduce((n, row) => Math.max(n, row.value), 0);
+  const slowest = rows.reduce((a, b) => (rate ? b.value < a.value : b.value > a.value) ? b : a);
+  const varies = rows.some(row => row.value !== slowest.value);
+  const preview = metrics[0];
+  const coverage = tr(`${count} of ${stats.completedTurns} completed turns`, `已完成 ${stats.completedTurns} 轮，${count} 轮有记录`);
+  return `<details class="speed" id="response-speed">
+    <summary>${icon('Activity',17)}<strong>${tr('Response speed','响应速度')}</strong>
+      <span class="speed-preview">${tr('Median ' + preview.label.toLowerCase(),preview.label + '中位数')} <b>${display(preview,stats[preview.field].median)}</b></span>
+      <span class="speed-coverage">${coverage}</span>${chevron}</summary>
+    <div class="speed-controls">
+      ${metrics.length > 1 ? `<div class="speed-metrics segmented" role="group" aria-label="${tr('Speed metric','速度指标')}">${metrics.map(m =>
+        `<button data-action="speed-metric" data-speed="${m.id}" aria-pressed="${active === m}">${m.label}</button>`).join('')}</div>` : `<b>${active.label}</b>`}
+      <div class="speed-stats" aria-live="polite">
+        <span>${tr('Median','中位数')} <b>${display(active,median)}</b></span>
+        ${has(p90) ? `<span title="${tr('At least 90% of measured turns took this long or less.', '至少 90% 的有效轮次耗时不超过这个值。')}">P90 <b>${display(active,p90)}</b></span>` : ''}
+        ${varies ? `<span>${tr('Slowest', '最慢')} <b>${turnText(slowest.number)}</b></span>` : ''}
+      </div>
+    </div>
+    <p class="note">${active.note}</p>
+    <div class="speed-rows">${rows.map(({turn,number,value}) => {
+      const link = byId.get(turn.id).calls.length > 0;
+      const tag = link ? 'button' : 'div';
+      const detail = rate ? `${tokenText(turn.finalAnswerTokens)} / ${duration(turn.finalAnswerDurationMs)}` : time(turn.startedAt);
+      const amount = display(active,value);
+      return `<${tag} class="speed-row" ${link ? `data-action="trace-turn" data-id="${escape(turn.id)}" aria-label="${turnText(number)} · ${amount} · ${tr('View tool calls','查看工具调用')}"` : ''}>
+        <span>${turnText(number)}</span><small>${detail}</small>
+        <span class="track" aria-hidden="true"><i style="width:${max ? value / max * 100 : 0}%"></i></span>
+        <b>${amount}</b>${link ? chevron : '<span></span>'}
+      </${tag}>`;
+    }).join('')}</div>
+  </details>`;
+}
+
 function turnList(d) {
   if (!d.turns.length) return '';
   const byId = new Map(d.turns.map(t=>[t.id,{requests:[],calls:[]}]));
   for (const row of d.usage) byId.get(row.turnId)?.requests.push(row);
   for (const row of d.calls) byId.get(row.turnId)?.calls.push(row);
-  return `<section class="turns"><h2>${tr('Turns', '对话轮次')}</h2>${d.turns.map((t,i)=>{
+  return `<section class="turns"><h2>${tr('Turns', '对话轮次')}</h2>${speedAnalysis(d,byId)}${d.turns.map((t,i)=>{
     const {requests,calls}=byId.get(t.id);
     const totals = requests.length && requests.every(r=>has(r.total_tokens)) ? tokenText(requests.reduce((n,r)=>n+r.total_tokens,0)) : '';
     const el=calls.length?'button':'div';

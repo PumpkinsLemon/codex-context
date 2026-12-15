@@ -84,7 +84,7 @@ function localizeError(message) { return tr(message, errorMessages.get(message) 
 
 const state = {
   view: 'overview', days: 7, search: '', cwd: '', archived: false,
-  collapsed: false, scope: '', traceSkill: '', traceName: '', metric: 'total_tokens',
+  collapsed: false, scope: '', traceSkill: '', traceName: '', metric: 'total_tokens', speedMetric: 'ttft',
   tab: 'overview', traceStatus: '', traceTool: '', traceTurn: '', traceLimit: 100,
   messageKind: '', messageSearch: '', messages: undefined,
   expanded: new Set(), callDetails: new Map(), callErrors: new Map(), busy: false,
@@ -206,12 +206,15 @@ function render() {
   const focus = document.activeElement;
   const caret = focus instanceof HTMLInputElement ? [focus.selectionStart, focus.selectionEnd] : null;
   const side = root.querySelector('.side-scroll')?.scrollTop || 0;
-  const open = [...root.querySelectorAll('details')].map(el => el.open);
+  const open = [...root.querySelectorAll('details')].map(el => el.open && el.className);
+  const speedScroll = root.querySelector('.speed-rows')?.scrollTop;
   const wasDialog = $('session-info')?.open;
   root.innerHTML = layout();
   document.body.classList.toggle('refreshing', state.busy);
   root.querySelector('.side-scroll').scrollTop = side;
-  root.querySelectorAll('details').forEach((el, i) => { el.open = !!open[i]; });
+  root.querySelectorAll('details').forEach((el, i) => { el.open = open[i] === el.className; });
+  const speedRows = root.querySelector('.speed-rows');
+  if (speedRows && speedScroll) speedRows.scrollTop = speedScroll;
   if (wasDialog) $('session-info')?.showModal();
   mountPlot();
   const replacement = focus?.id ? $(focus.id) : focus?.dataset.action &&
@@ -253,7 +256,7 @@ async function openSession(id, { quiet = false } = {}) {
   state.sessionId = id; state.view = 'session'; state.busy = true; state.error = undefined;
   if (!same) {
     state.detail = undefined; state.fleet = undefined; state.messages = undefined;
-    state.tab = 'overview'; state.metric = 'total_tokens'; resetTrace();
+    state.tab = 'overview'; state.metric = 'total_tokens'; state.speedMetric = 'ttft'; resetTrace();
     state.messageKind = ''; state.messageSearch = ''; state.messageError = undefined;
     messageRevision++; state.callDetails.clear(); state.callErrors.clear(); state.requestId = undefined;
   }
@@ -345,6 +348,15 @@ root.addEventListener('click', async event => {
   else if (action === 'more-sessions' && !state.busy) await loadOverview({append:true});
   else if (action === 'tab') navigate(tab);
   else if (action === 'metric') { state.metric = key; render(); }
+  else if (action === 'show-speed') {
+    const details = $('response-speed');
+    if (!details) return;
+    details.open = true;
+    const summary = details.querySelector('summary');
+    summary.focus({ preventScroll: true });
+    summary.scrollIntoView({ block: 'start' });
+  }
+  else if (action === 'speed-metric') { state.speedMetric = target.dataset.speed; render(); }
   else if (action === 'unpin') { state.requestId = undefined; render(); root.querySelector('.plot-area')?.focus({preventScroll:true}); }
   else if (action === 'context') navigate('resources');
   else if (action === 'request') {
@@ -412,7 +424,7 @@ const poll = setInterval(() => {
 if (embedded) {
   render();
   try {
-    const result = await hostRequest('ui/initialize', { appInfo: { name: 'Codex Context', version: '0.3.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] }, protocolVersion: '2026-01-26' });
+    const result = await hostRequest('ui/initialize', { appInfo: { name: 'Codex Context', version: '0.4.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] }, protocolVersion: '2026-01-26' });
     hostCapabilities = result.hostCapabilities ?? {};
     if (/desktop/i.test(result.hostInfo?.name ?? '') && /^\d{2}\.\d+\.\d+$/.test(result.hostInfo?.version ?? '')) {
       const version = result.hostInfo.version.split('.').map(Number);

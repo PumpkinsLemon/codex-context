@@ -95,6 +95,7 @@ main { max-width:calc(1000px + 2 * var(--gutter)); margin:auto; padding:32px var
 .session-meta { display:flex; align-items:center; min-height:18px; margin-top:7px; flex-wrap:wrap; overflow-wrap:anywhere }
 .back-title { max-width:100% }
 .session-meta .back-title { margin-block:-5px }
+.session-meta .speed-jump { gap:5px; margin-left:auto; padding-left:8px; margin-block:-4px }
 
 /* A single summary line with shared baselines. */
 .stats {
@@ -159,6 +160,41 @@ main { max-width:calc(1000px + 2 * var(--gutter)); margin:auto; padding:32px var
 .supplement { margin-top:22px; color:var(--label-2); font-size:var(--small) }
 .supplement summary { min-height:var(--hit) }
 .supplement .row { font-size:var(--small) }
+
+/* Response timing replaces the ordinary turn list only while expanded. */
+.speed { margin-bottom:4px }
+.speed[open] ~ .row,.speed[open] .speed-preview,.speed:not([open]) .speed-coverage { display:none }
+.speed summary {
+  display:flex; align-items:center; gap:8px; min-height:44px; list-style:none;
+  color:var(--accent-text); border-radius:9px; font-size:var(--small)
+}
+.speed summary::-webkit-details-marker { display:none }
+.speed summary strong { margin-right:auto; white-space:nowrap }
+.speed summary span { color:var(--label-2); text-align:right; font-size:var(--caption); overflow-wrap:anywhere }
+.speed[open] summary > svg:last-child { transform:rotate(90deg) }
+.speed-controls,.speed-stats { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px }
+.speed-controls { margin-top:6px; justify-content:space-between }
+.speed-stats { font-size:var(--small); color:var(--label-2) }
+.speed b { font-weight:600; color:var(--label) }
+.speed .note { font-size:var(--caption) }
+.speed-rows { margin-top:12px; max-height:clamp(220px,44vh,528px); overflow:auto }
+.speed-row {
+  display:grid; align-items:center; gap:12px; width:100%; min-height:44px;
+  grid-template-columns:5.5em 12em minmax(0,1fr) 10em 15px; font-size:var(--small); border-radius:0
+}
+.speed-row + .speed-row { border-top:var(--hairline) solid var(--separator) }
+.speed-row b { text-align:right; overflow-wrap:anywhere; font-weight:500 }
+.speed-row > svg { color:var(--label-2) }
+.speed-row:focus-visible { outline-offset:-3px }
+@media (hover:hover) {
+  .speed summary:hover,button.speed-row:hover { background:var(--bg-2) }
+}
+@media (max-width:680px) {
+  .speed-row { gap:8px; grid-template-columns:4.5em minmax(0,1fr) 8.5em 15px }
+  .speed-row small { display:none }
+  .speed-stats { gap:6px 12px }
+  .speed summary { gap:6px }
+}
 
 /* Shared search fields and trace inspection. */
 .filters { flex-wrap:wrap; gap:8px; min-width:0; max-width:100% }
