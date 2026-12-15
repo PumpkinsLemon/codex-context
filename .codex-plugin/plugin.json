@@ -1,6 +1,6 @@
 {
   "name": "codex-context",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Inspect local Codex sessions. 查看本机 Codex 会话用量与工具调用。",
   "license": "MIT",
   "skills": "./skills/",
