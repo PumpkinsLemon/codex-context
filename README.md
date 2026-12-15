@@ -49,6 +49,8 @@ Why does the screenshot show **2,750 tokens** but only **1.5%** context usage? T
 
 **Can I see the cost of a skill?** Codex reports usage per request. The logs don't show how many tokens to attribute to a particular skill.
 
+**How quickly did Codex respond?** Select **Response speed** next to the session title or expand it under **Turns**. Compare first-token latency, estimated final answer speed, and total turn duration. Select a row with a chevron to inspect that turn's calls.
+
 Open **All sessions** to filter sessions by project and compare daily usage over 7 days, 30 days, or all time. Within a session, search **Messages** for a message or tool result. Open **Session details** to inspect context compaction, model changes, file activity, and linked agents.
 
 You can also ask Codex directly, for example, *“Which skills did you read in this chat, and how many times?”*
@@ -64,6 +66,7 @@ You can also ask Codex directly, for example, *“Which skills did you read in t
 | Skill reads | A successful or returned read of `SKILL.md` counts once per skill name per call. The same skill can appear in several calls. A read alone cannot confirm that the workflow finished. Indirect reads may go undetected. |
 | Text size | The bundled `o200k_base` tokenizer measures saved command output locally. A mixed command can return text from several files. Count its output only once. Truncated or structured output may have only a character count or a read count. |
 | Timing and relationships | **Log interval** measures the time between log entries. Tool and agent relationships come from explicit parent IDs. The next request in a turn is linked by time alone. |
+| Response speed | Each metric uses completed turns with a valid measurement. First-token latency comes from Codex and may precede visible text. Output speed divides final answer tokens by the recorded message duration. Total turn duration includes tools and waits. The panel shows the median and, for time metrics with at least 10 samples, the nearest-rank 90th percentile. |
 
 </details>
 
