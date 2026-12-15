@@ -253,3 +253,95 @@ test('aborted turns retain their end event and reported duration separately from
   assert.equal(s.turns[1].status, 'completed');
   assert.equal(s.turns[1].durationMs, undefined);
 });
+
+const finalAnswer = (fields = {}, item = {}) => record('event_msg', {
+  type: 'item_completed', turn_id: 't1', thread_id: ROOT_ID,
+  started_at_ms: Date.parse(timeAt(3)), completed_at_ms: Date.parse(timeAt(6)),
+  content_token_count: 100, ...fields,
+  item: { type: 'AgentMessage', id: 'answer-1', phase: 'final_answer', ...item },
+}, 6);
+const completed = (fields = {}) => record('event_msg', {
+  type: 'task_complete', turn_id: 't1', duration_ms: 6000, time_to_first_token_ms: 750, ...fields,
+}, 7);
+function noRate(turn) {
+  for (const key of ['finalAnswerTokens', 'finalAnswerDurationMs', 'finalAnswerTokensPerSecond']) {
+    assert.equal(Object.hasOwn(turn, key), false, key);
+  }
+}
+
+test('response timing uses reported TTFT and the final message measurement only', () => {
+  const s = parse([
+    record('event_msg', { type: 'task_started', turn_id: 't1' }, 1),
+    finalAnswer({ content_token_count: 9 }, { id: 'progress', phase: 'commentary' }),
+    finalAnswer({ content_token_count: undefined }),
+    finalAnswer({}, { text: 'do not copy message text to timing fields' }),
+    completed(),
+    finalAnswer(),
+    finalAnswer({ content_token_count: undefined }, { id: 'unmeasured' }),
+    finalAnswer({ thread_id: 'another-thread', content_token_count: 22 }),
+    completed({ thread_id: 'another-thread', time_to_first_token_ms: 10 }),
+  ]);
+  assert.deepEqual(s.turns, [{
+    id: 't1', startedAt: timeAt(1), completedAt: timeAt(7), status: 'completed', durationMs: 6000,
+    timeToFirstTokenMs: 750, finalAnswerTokens: 100, finalAnswerDurationMs: 3000, finalAnswerTokensPerSecond: 100 / 3,
+  }]);
+  assert.deepEqual(s.calls, []);
+  assert.deepEqual(s.messages, []);
+  assert.deepEqual(s.usage, []);
+});
+
+test('timing tolerates missing thread IDs and keeps zero TTFT and fractional rates', () => {
+  const [one, two] = parse([
+    completed({ type: 'task_completed', duration_ms: undefined, time_to_first_token_ms: 0 }),
+    completed({ turn_id: 't2', time_to_first_token_ms: 6000 }),
+    finalAnswer({ thread_id: undefined, content_token_count: 1 }),
+  ]).turns;
+  assert.equal(one.timeToFirstTokenMs, 0);
+  assert.equal(one.finalAnswerTokensPerSecond, 1 / 3);
+  assert.equal(one.durationMs, undefined);
+  assert.equal(two.timeToFirstTokenMs, 6000);
+  noRate(two);
+});
+
+test('missing, impossible or conflicting TTFT is omitted independently of answer timing', () => {
+  for (const ttft of [undefined, null, -1, '250', 6001, Number.MAX_VALUE]) {
+    const [turn] = parse([finalAnswer(), completed({ time_to_first_token_ms: ttft })]).turns;
+    assert.equal(Object.hasOwn(turn, 'timeToFirstTokenMs'), false);
+    assert.equal(turn.finalAnswerDurationMs, 3000);
+  }
+  const [turn] = parse([completed(), completed({ time_to_first_token_ms: 100 }), completed()]).turns;
+  assert.equal(Object.hasOwn(turn, 'timeToFirstTokenMs'), false);
+});
+
+test('answer speed requires a unique measured final message for this thread and turn', () => {
+  const start = record('event_msg', { type: 'task_started', turn_id: 't1' }, 1);
+  for (const invalid of [
+    finalAnswer({ turn_id: undefined }), finalAnswer({ turn_id: 'other' }), finalAnswer({ thread_id: 'other' }),
+    finalAnswer({}, { id: undefined }), finalAnswer({}, { phase: 'commentary' }), finalAnswer({}, { phase: undefined }),
+    finalAnswer({ started_at_ms: undefined }), finalAnswer({ started_at_ms: -1 }), finalAnswer({ completed_at_ms: undefined }),
+    finalAnswer({ completed_at_ms: Date.parse(timeAt(2)) }), finalAnswer({ completed_at_ms: Date.parse(timeAt(3)) }),
+    finalAnswer({ completed_at_ms: Date.parse(timeAt(10)) }), finalAnswer({ completed_at_ms: Number.MAX_VALUE }),
+    ...[undefined, 0, -5, 1.5, '10', Number.MAX_SAFE_INTEGER + 1].map(content_token_count => finalAnswer({ content_token_count })),
+  ]) {
+    const [turn] = parse([start, invalid, completed()]).turns;
+    noRate(turn);
+    assert.equal(turn.timeToFirstTokenMs, 750);
+  }
+  for (const conflict of [finalAnswer({}, { id: 'second' }), finalAnswer({ content_token_count: 101 }), finalAnswer({ started_at_ms: Date.parse(timeAt(4)) })]) {
+    noRate(parse([finalAnswer(), conflict, finalAnswer(), completed()]).turns[0]);
+  }
+});
+
+test('running and interrupted turns never expose response speed', () => {
+  const start = record('event_msg', { type: 'task_started', turn_id: 't1' }, 1);
+  for (const records of [[start, finalAnswer()], [start, finalAnswer(), completed({ type: 'turn_aborted' })]]) {
+    const [turn] = parse(records).turns;
+    noRate(turn);
+    assert.equal(Object.hasOwn(turn, 'timeToFirstTokenMs'), false);
+  }
+  const fixture = parse(modernRecords());
+  for (const turn of fixture.turns) {
+    noRate(turn);
+    assert.equal(Object.hasOwn(turn, 'timeToFirstTokenMs'), false);
+  }
+});

@@ -2,12 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, appendFile, mkdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { SessionStore, dayKey } from '../server/store.mjs';
+import { SessionStore, dayKey, responseSpeedOf } from '../server/store.mjs';
 import { createToolHandler, threadIdFromMetadata } from '../server/tools.mjs';
 import { createFixtureHome, ROOT_ID, CHILD_ID, EMPTY_ID, record, lines, usage, timeAt } from './fixtures.mjs';
 
 const options = home => ({ home, timezone: 'Asia/Shanghai', now: () => new Date('2026-10-23T09:00:00Z') });
 async function fixture(t, config) { const f = await createFixtureHome(config); t.after(f.cleanup); return f; }
+
+test('response timing uses independent sample sizes, medians and nearest-rank P90', () => {
+  const all = Array.from({ length: 11 }, (_, i) => ({
+    status: 'completed', timeToFirstTokenMs: (10 - i) * 100, durationMs: 5000 + i,
+    ...(i < 2 ? { finalAnswerTokensPerSecond: i ? 32.5 : 20 } : {}),
+  }));
+  assert.deepEqual(responseSpeedOf([...all, { status: 'completed' }, { status: 'aborted', durationMs: 90000 }, { durationMs: 300 }]), {
+    completedTurns: 12,
+    timeToFirstTokenMs: { count: 11, median: 500, p90: 900 },
+    durationMs: { count: 11, median: 5005, p90: 5009 },
+    finalAnswerTokensPerSecond: { count: 2, median: 26.25 },
+  });
+  assert.equal(responseSpeedOf(all.slice(0,9)).durationMs.p90, undefined);
+  assert.equal(responseSpeedOf(all.slice(0,10)).durationMs.p90, 5008);
+  assert.equal(responseSpeedOf([{status:'completed'}, {status:'aborted',durationMs:1}]), undefined);
+});
+
+test('thread panel and session tool deliver the same optional response timing', async t => {
+  const f = await fixture(t);
+  const tool = createToolHandler(new SessionStore(options(f.home)), { currentSessionId: ROOT_ID });
+  const panel = await tool('context_panel', {});
+  assert.deepEqual(panel.responseSpeed, { completedTurns: 1, durationMs: { count: 1, median: 12000 } });
+  assert.deepEqual((await tool('context_session', {session_id: ROOT_ID})).responseSpeed, panel.responseSpeed);
+  assert.equal(Object.hasOwn(await tool('context_session', {session_id: EMPTY_ID}), 'responseSpeed'), false);
+});
 
 test('loads titles, filters archived sessions and projects, and paginates', async t => {
   const f = await fixture(t); const store = new SessionStore(options(f.home));

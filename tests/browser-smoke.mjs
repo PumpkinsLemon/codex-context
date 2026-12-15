@@ -75,6 +75,86 @@ async function checkWidth(scope, name) {
   assert.deepEqual(clipped, [], `${name} clips toolbar controls: ${clipped}`);
 }
 
+// Only the first two turns have complete samples. The third has a tool call
+// but no reported timing, and the interrupted fourth turn must not skew results.
+function speedRecords(id) {
+  const event = (at, type, turn_id, fields) => record('event_msg', { type, turn_id, ...fields }, at);
+  const answer = (turn, start, end, tokens) => event(end, 'item_completed', turn, {
+    thread_id: id, started_at_ms: Date.parse(timeAt(start)), completed_at_ms: Date.parse(timeAt(end)),
+    content_token_count: tokens, item: { type: 'AgentMessage', id: `answer-${turn}`, phase: 'final_answer' },
+  });
+  return [
+    record('session_meta', { id, cwd: '/workspace/atlas' }),
+    event(1, 'task_started', 'turn-1'),
+    record('turn_context', { turn_id: 'turn-1', model: 'recorded-model' }, 1),
+    answer('turn-1', 5, 7, 72),
+    event(8, 'task_complete', 'turn-1', { time_to_first_token_ms: 2000, duration_ms: 7000 }),
+    event(9, 'task_started', 'turn-2'),
+    record('response_item', { type: 'function_call', call_id: 'slow-read', name: 'read_file', arguments: '{"path":"src/main.js"}' }, 14),
+    record('response_item', { type: 'function_call_output', call_id: 'slow-read', output: 'export default build;' }, 15),
+    answer('turn-2', 16, 20, 96),
+    event(21, 'task_complete', 'turn-2', { time_to_first_token_ms: 4000, duration_ms: 12000 }),
+    event(22, 'task_started', 'turn-3'),
+    record('response_item', { type: 'function_call', call_id: 'other-read', name: 'inspect', arguments: '{}' }, 23),
+    record('response_item', { type: 'function_call_output', call_id: 'other-read', output: 'Done' }, 24),
+    event(25, 'task_complete', 'turn-3'),
+    event(26, 'task_started', 'turn-4'),
+    event(39, 'turn_aborted', 'turn-4', { time_to_first_token_ms: 8000, duration_ms: 13000 }),
+  ];
+}
+
+async function checkSpeed(store, id, lang) {
+  const zh = lang === 'zh-CN';
+  const title = zh ? '排查构建耗时' : 'Investigate a slow build';
+  await appendFile(join(fixture.home, 'session_index.jsonl'), lines([{ id, thread_name: title }]));
+  await store.scan(true);
+  const page = await newPage(zh ? 'zh-CN' : 'en-US');
+  await page.setViewportSize({ width: desktop.width, height: 820 });
+  await page.goto(`${dashboard.url}#session=${id}`);
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  await checkLanguage(page, lang);
+  const speed = page.locator('.turns details.speed');
+  const summary = speed.locator('summary');
+  assert.match(await summary.innerText(), zh ? /响应速度/ : /Response speed/);
+  if (zh) await summary.click();
+  else await page.locator('.session-meta button[data-action="show-speed"]').click();
+  const metric = key => speed.locator(`.speed-metrics button[data-speed="${key}"]`);
+  const rows = speed.locator('.speed-rows .speed-row');
+  const samples = async (key, median, expected) => {
+    await rows.first().waitFor();
+    assert.equal(await metric(key).getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await rows.locator('b').allInnerTexts(), expected);
+    assert.deepEqual(await speed.locator('.speed-stats b').allInnerTexts(), [median, zh ? '第 2 轮' : 'Turn 2']);
+    assert.ok(await speed.locator('.speed-rows').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  };
+  assert.match(await speed.locator('.speed-coverage').innerText(), zh ? /已完成 3 轮，2 轮有记录/ : /2 of 3 completed turns/);
+  assert.match(await metric('ttft').innerText(), zh ? /首个 Token/ : /First token/);
+  assert.match(await metric('rate').innerText(), zh ? /输出速度/ : /Output speed/);
+  assert.match(await metric('duration').innerText(), zh ? /整轮耗时/ : /Turn duration/);
+  await samples('ttft', '3.00 s', ['2.00 s', '4.00 s']);
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(page, `speed-${lang}`);
+  for (const viewport of [tablet, mobile, narrow]) {
+    await page.setViewportSize(viewport);
+    await rows.first().waitFor();
+    await checkWidth(page, `${lang} response speed at ${viewport.width}`);
+  }
+  await metric('rate').click();
+  const rate = n => n + (zh ? ' Token/秒' : ' tokens/s');
+  await samples('rate', rate(30), [rate(36), rate(24)]);
+  await checkWidth(page, `${lang} output speed at 320`);
+  await metric('duration').click();
+  await samples('duration', '9.50 s', ['7.00 s', '12.00 s']);
+  await checkWidth(page, `${lang} turn duration at 320`);
+  await metric('ttft').click();
+  await speed.locator('button.speed-row').click();
+  assert.equal(await page.locator('#trace-turn').inputValue(), 'turn-2');
+  await waitCount(page, '.trace-row', 1);
+  assert.ok(await page.locator(call('slow-read')).isVisible());
+  await page.close();
+}
+
 let dashboard, browser;
 try {
   // The skill read is a native command record. Neither this nor the hostile
@@ -354,8 +434,27 @@ try {
   await english.locator(call('call-b')).click();
   await english.locator('.trace-detail pre').filter({ hasText: 'Build failed: missing export' }).waitFor();
   await checkWidth(english, 'English trace at 320');
+
+  // A completed turn with only event timestamps has no reported samples.
+  const untimedId = '00000000-0000-4000-8000-000000000007';
+  await writeFile(fixture.filename(untimedId), lines([
+    record('session_meta', { id: untimedId, cwd: '/workspace/atlas' }),
+    record('event_msg', { type: 'task_started', turn_id: 'untimed' }, 1),
+    record('event_msg', { type: 'task_complete', turn_id: 'untimed' }, 8),
+  ]));
+  await store.scan(true);
+  await english.goto(`${dashboard.url}#session=${untimedId}`);
+  await english.reload(); // Session deep links are read on startup.
+  await english.locator('.turns').waitFor();
+  assert.equal(await english.locator('.speed, [data-action="show-speed"]').count(), 0);
+  await english.close();
+
+  const timedId = '00000000-0000-4000-8000-000000000006';
+  await writeFile(fixture.filename(timedId), lines(speedRecords(timedId)));
+  await checkSpeed(store, timedId, 'en');
+  await checkSpeed(store, timedId, 'zh-CN');
   assert.deepEqual(errors, []);
-  console.log('Browser QA passed: localized previews, language selection and persistence, session navigation, skill reads, trace filters, message safety, sparse data, responsive layouts, OS and MCP locale and theme changes, MCP handshake and tool proxy.');
+  console.log('Browser QA passed: localized previews, language selection and persistence, session navigation, response speed, skill reads, trace filters, message safety, sparse data, responsive layouts, OS and MCP locale and theme changes, MCP handshake and tool proxy.');
 } finally {
   await browser?.close();
   await dashboard?.close();
