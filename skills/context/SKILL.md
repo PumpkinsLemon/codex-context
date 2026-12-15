@@ -1,6 +1,6 @@
 ---
 name: context
-description: Inspect local Codex sessions, recorded token usage, tool executions, skill reads, messages, context events, file activity and agent relationships.
+description: Inspect local Codex sessions, response speed, recorded token usage, tool executions, skill reads, messages, context events, file activity and agent relationships.
 ---
 
 # Codex Context
@@ -24,6 +24,9 @@ Viewing logs does not require reinstalling the plugin.
   **Tool calls** (工具调用). Search **Messages** (消息记录) for saved text.
   **Session details** (会话资料) shows context, file and agent activity, text
   composition and token details.
+- Use **Response speed** (响应速度) near the session title or expand the
+  same control under **Turns** (对话轮次). Select a measured turn with a
+  chevron to inspect its calls.
 
 ## Answer from the logs
 
@@ -41,6 +44,14 @@ Viewing logs does not require reinstalling the plugin.
    script contents do not prove a parent relationship.
 
 ## Interpret counts
+
+- For response speed, use `context_session.responseSpeed` for the completed
+  turn count, metric medians and sample counts. Latency P90 uses nearest rank
+  with at least ten observations. In `turns`, `timeToFirstTokenMs` is reported
+  by Codex and can precede visible text. `finalAnswerTokensPerSecond` estimates
+  final text speed from `finalAnswerTokens` and `finalAnswerDurationMs`.
+  `durationMs` includes tools and waits. Do not infer pure model throughput
+  or subtract summed tool times since calls may overlap. Skip missing data.
 
 - `session.callCount` includes all records. For **Tool calls** (工具调用), exclude calls with
   `category === 'orchestration'` (including `exec` and `wait`) and calls named
