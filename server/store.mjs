@@ -28,6 +28,26 @@ export function dayKey(timestamp, timezone) {
 const isTool = call => call.category !== 'orchestration' && call.name !== 'untrusted_input';
 const callTime = call => call.startedAt ?? call.completedAt ?? call.recordedAt;
 
+// Each metric has its own coverage. Missing measurements must not become
+// zeros, or drop a turn that has valid measurements for another metric.
+export function responseSpeedOf(turns) {
+  const completed = turns.filter(t => t.status === 'completed' && !t.abortedAt);
+  const result = { completedTurns: completed.length };
+  let measured = false;
+  for (const field of ['timeToFirstTokenMs', 'finalAnswerTokensPerSecond', 'durationMs']) {
+    const values = completed.map(t => t[field]).filter(Number.isFinite).sort((a, b) => a - b);
+    const n = values.length;
+    if (!n) continue;
+    const mid = Math.floor(n / 2);
+    const median = n % 2 ? values[mid] : values[mid - 1] / 2 + values[mid] / 2;
+    result[field] = { count: n, median };
+    // Nearest rank for latency. With fewer than ten samples P90 is just the maximum.
+    if (field !== 'finalAnswerTokensPerSecond' && n >= 10) result[field].p90 = values[Math.ceil(n * 0.9) - 1];
+    measured = true;
+  }
+  return measured ? result : undefined;
+}
+
 function activityOf(sessions, inRange) {
   let toolCount = 0, skillReads = 0;
   const names = new Set();
@@ -241,8 +261,10 @@ export class SessionStore {
 
   async details(id) {
     const s = await this.get(id);
+    const responseSpeed = responseSpeedOf(s.turns);
     return {
       view: 'session', session: summaryOf(s), usage: s.usage, turns: s.turns, events: s.events,
+      ...(responseSpeed ? { responseSpeed } : {}),
       files: s.files, calls: s.calls.map(callSummary), diagnostics: s.diagnostics,
       ...(s.messagesTruncated ? { messagesTruncated: true } : {}),
     };

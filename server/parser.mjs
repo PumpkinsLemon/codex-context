@@ -198,6 +198,8 @@ export class RolloutParser {
     this.model = undefined;
     this.calls = new Map();
     this.turns = new Map();
+    this.firstTokenTimes = new Map();
+    this.finalAnswers = new Map();
     this.modernUsage = new Map();
     this.legacyUsage = new Map();
     this.modernSnapshots = new Map();
@@ -353,10 +355,12 @@ export class RolloutParser {
 
     if (record.type !== 'event_msg') return;
     if (p.type === 'task_started') {
+      if (p.thread_id != null && p.thread_id !== s.id) return;
       this.turnId = p.turn_id ?? this.turnId;
       if (this.turnId) this.turns.set(this.turnId, clean({ id: this.turnId, startedAt: validTime(p.started_at) ?? this.timestamp }));
       if (numeric(p.model_context_window) && p.model_context_window > 0) s.contextWindow = p.model_context_window;
     } else if (p.type === 'task_complete' || p.type === 'task_completed' || p.type === 'turn_aborted') {
+      if (p.thread_id != null && p.thread_id !== s.id) return;
       const id = p.turn_id ?? this.turnId;
       if (id) {
         const turn = this.turns.get(id) ?? { id };
@@ -368,6 +372,11 @@ export class RolloutParser {
           durationMs: numeric(p.duration_ms) ? p.duration_ms : undefined,
         }));
         this.turns.set(id, turn);
+        const ttft = p.time_to_first_token_ms;
+        if (!aborted && numeric(ttft) && ttft <= Number.MAX_SAFE_INTEGER) {
+          const previous = this.firstTokenTimes.get(id);
+          this.firstTokenTimes.set(id, previous === undefined || previous === ttft ? ttft : null);
+        }
       }
     } else if (p.type === 'token_count' && object(p.info)) {
       const total = usageOf(p.info.total_token_usage);
@@ -394,8 +403,25 @@ export class RolloutParser {
     }
   }
 
+  recordFinalAnswer(event) {
+    const { item, turn_id: turnId, thread_id: threadId, started_at_ms: start, completed_at_ms: end, content_token_count: tokens } = event;
+    if (item.phase !== 'final_answer' || !stringOf(item.id) || !stringOf(turnId)) return;
+    if (threadId != null && threadId !== this.session.id) return;
+    if (!Number.isSafeInteger(tokens) || tokens <= 0) return;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > 8.64e15) return;
+
+    // Some logs repeat a message without its measurements. Keep one complete
+    // observation, and suppress the rate if valid observations disagree.
+    const previous = this.finalAnswers.get(turnId);
+    if (previous === undefined) this.finalAnswers.set(turnId, { id: item.id, start, end, tokens });
+    else if (previous && (previous.id !== item.id || previous.start !== start || previous.end !== end || previous.tokens !== tokens)) {
+      this.finalAnswers.set(turnId, null);
+    }
+  }
+
   completedItem(event) {
     const item = event.item;
+    if (item.type === 'AgentMessage') return this.recordFinalAnswer(event);
     if (this.seenCompletions.has(item.id)) return;
     if (item.id) this.seenCompletions.add(item.id);
     const supported = ['CommandExecution', 'McpToolCall', 'FileChange', 'WebSearch', 'CollabAgentToolCall'];
@@ -484,6 +510,18 @@ export class RolloutParser {
     linkSkillReads(s.calls, s.usage);
     s.files.sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? ''));
     s.turns = [...this.turns.values()];
+    for (const turn of s.turns) {
+      if (turn.status !== 'completed' || turn.abortedAt) continue;
+      const limit = turn.durationMs ?? Infinity;
+      const ttft = this.firstTokenTimes.get(turn.id);
+      if (numeric(ttft) && ttft <= limit) turn.timeToFirstTokenMs = ttft;
+      const answer = this.finalAnswers.get(turn.id);
+      if (answer && answer.end - answer.start <= limit) {
+        turn.finalAnswerTokens = answer.tokens;
+        turn.finalAnswerDurationMs = answer.end - answer.start;
+        turn.finalAnswerTokensPerSecond = answer.tokens * 1000 / turn.finalAnswerDurationMs;
+      }
+    }
     s.composition = [...this.categories.values()];
     if (!s.title) s.title = s.agentNickname ?? s.id;
     s.diagnostics = { malformedLines: this.malformedLines, ignoredRecords: this.ignoredRecords, lines: this.line };

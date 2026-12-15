@@ -2,7 +2,7 @@ import { ContextError } from './store.mjs';
 
 export const RESOURCE_URI = 'ui://codex-context/dashboard.html';
 export const MIME_TYPE = 'text/html;profile=mcp-app';
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const string = { type: 'string' };
 const pagination = { offset: { type: 'integer', minimum: 0, maximum: 100000 }, limit: { type: 'integer', minimum: 1, maximum: 200 } };
 const session = { session_id: { type: 'string', description: 'Exact Codex session/thread ID from context_overview.' } };
@@ -34,7 +34,7 @@ export const TOOLS = [
   },
   {
     name: 'context_session', title: toolTitle('Session details', '会话详情'),
-    description: 'Read recorded usage trend, text composition measured in characters, compaction/model events, file activity and call summaries including skill reads for a session. toolCount excludes orchestration and untrusted_input. skillCount counts distinct skill names and skillReads counts the recorded reads. outputTextTokens is the o200k_base size of the entire output from a skill read, including other content for mixed reads. nextUsageId only indicates chronological order, not attribution.',
+    description: 'Read responseSpeed for completed turns, recorded usage trend, text composition measured in characters, compaction/model events, file activity and call summaries including skill reads for a session. Response timing covers reported time to first token, estimated final answer tokens per second and elapsed turn duration. Each metric has its own sample count and median. toolCount excludes orchestration and untrusted_input. skillCount counts distinct skill names and skillReads counts the recorded reads. outputTextTokens is the o200k_base size of the entire output from a skill read, including other content for mixed reads. nextUsageId only indicates chronological order, not attribution.',
     inputSchema: schema(session, ['session_id']), annotations: readOnly, _meta: meta,
   },
   {
